@@ -25,7 +25,7 @@ them for its Activity reports. One Postgres database (`tbactivity`) on the share
 npm install
 npm test                                   # unit tests
 TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres npm test   # + database test (own temp database)
-npm run dev                                # needs the ACTIVITY_DB_* settings, see .env.example
+npm run dev                                # reads .env.local (copy .env.example)
 ./deploy-push-to-hub-secure.sh             # jimecox807/tbactivity:<date tag> and :latest
 ```
 
