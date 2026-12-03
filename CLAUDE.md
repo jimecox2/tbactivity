@@ -1,0 +1,40 @@
+# CLAUDE.md – tbactivity
+
+User activity logging for Timebars: tbwww, Timebars Cloud (helpapp) and tbrun send events here; Cloud reads
+them for its Activity reports. One Postgres database (`tbactivity`) on the shared Postgres server. Plan:
+"User Activity Logging – Plan v2" (Jim, 3 Dec 2026).
+
+| Route | Caller | Auth |
+|---|---|---|
+| `POST /ev` | tbrun browser, through its nginx `/ev/` | Strapi login token (`Authorization: Bearer`), checked with Strapi `/users/me`; no login = nothing stored |
+| `POST /ingest` | tbwww and helpapp servers | `X-Activity-Key: $ACTIVITY_INGEST_KEY`; the caller sends the user it established |
+| `GET /read/events\|pages\|functions\|accounts` | helpapp report pages (server) | `X-Activity-Key`; every call needs `customer_id=<tenant>` or `scope=all` |
+| `GET /health` | Docker, deploy.sh | none |
+
+- Body `{ "events": [ { "event": "page_view", "path": "/...", ... } ] }`, at most 50 events, 64 KB.
+  Events: `account_created`, `login`, `login_failed`, `logout`, `page_view`, `page_time`, `fn_call`, `error`
+  (`account_created` and `login_failed` only from `/ingest` or the user sync).
+- Identity is always set here, never taken from an event. Query strings are cut from paths; user agents are
+  reduced to browser/OS; IPs are stored only as salted hashes.
+- Hourly user sync reads Strapi `/users` (read-only token): `users_seen`, plus `account_created` for new users.
+  tbbe is not changed.
+- `events` is partitioned by month; partitions older than `ACTIVITY_RETENTION_MONTHS` (6) are dropped daily.
+- The apps never wait on this service: if it is down they drop events (browser queues are capped).
+
+```bash
+npm install
+npm test                                   # unit tests
+TEST_DATABASE_URL=postgres://postgres@localhost:5432/postgres npm test   # + database test (own temp database)
+npm run dev                                # needs the ACTIVITY_DB_* settings, see .env.example
+./deploy-push-to-hub-secure.sh             # jimecox807/tbactivity:<date tag> and :latest
+```
+
+Server files (`docker-compose.yml`, `deploy.sh`) are in the tbown package, `templates/tbactivity/`.
+
+## Rules
+
+- No secrets in code or in the image; settings only from the environment (`src/config.js`).
+- Tenancy: never add a read without the `buildFilters()` scope check (`src/reads.js`).
+- Never trust identity fields from a browser event; never store raw IPs, full user agents, query strings or project data.
+- Schema changes are new files in `migrations/` (applied once, in name order); never edit an applied one.
+- The event JSON is shared with the tracker files in tbwww, helpapp and tbrunp: change all sides together.
