@@ -66,6 +66,10 @@ test('database: migrate, ingest, read, sync, retention', { skip: !url && 'TEST_D
   assert.equal(Number(fns[0].calls), 3);
   const pages = (await (await read('pages?customer_id=TB-A')).json()).rows;
   assert.equal(pages[0].path, '/report:AllDrilldown');
+  assert.equal(pages[0].customer_id, 'TB-A');
+  const exp = (await (await read('export?scope=all')).json()).rows;
+  assert.equal(exp.length, 4);
+  assert.ok(exp[0].ts <= exp[3].ts);                       // oldest first
 
   // user sync: first sight -> account_created (inside retention only), cursor saved, second run idempotent
   const recent = new Date(now.getTime() - 86400000).toISOString();
@@ -88,6 +92,17 @@ test('database: migrate, ingest, read, sync, retention', { skip: !url && 'TEST_D
   await insertEvents(pool, [{ ts: '2019-01-05T00:00:00Z', app: 'run', event: 'page_view' }]);
   const { dropped } = await maintainPartitions(pool, 6, now);
   assert.deepEqual(dropped, ['events_2019_01']);
+
+  // clear: refused without the key or a scope; by customer; then everything
+  assert.equal((await post('/clear', { scope: 'all' })).status, 401);
+  const clear = (b) => post('/clear', b, { 'X-Activity-Key': cfg.ingestKey });
+  assert.equal((await clear({})).status, 403);
+  assert.deepEqual(await (await clear({ customer_id: 'TB-A' })).json(), { deleted: 3, customer_id: 'TB-A' });
+  assert.equal((await (await read('events?customer_id=TB-A')).json()).rows.length, 0);
+  assert.ok((await (await read('events?scope=all')).json()).rows.length > 0);
+  await clear({ scope: 'all' });
+  assert.equal((await (await read('events?scope=all')).json()).rows.length, 0);
+  assert.equal((await (await read('accounts?customer_id=TB-A')).json()).rows.length, 2);   // account list stays
 
   assert.equal((await fetch(`${base}/health`)).status, 200);
 });

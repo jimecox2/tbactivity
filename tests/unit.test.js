@@ -75,6 +75,12 @@ test('partitions cover the retention window plus two months', () => {
   assert.equal(p.at(-1).name, 'events_2027_02');
 });
 
+test('retention 3 keeps this month and the two before', () => {
+  const p = wantedPartitions(3, new Date('2026-12-03T00:00:00Z'));
+  assert.equal(p[0].name, 'events_2026_10');
+  assert.equal(p.length, 5);
+});
+
 test('reads refuse a call without a tenant scope', () => {
   assert.throws(() => buildFilters({}), /customer_id or scope=all/);
   const f = buildFilters({ customer_id: 'TB-1', from: '2026-11-01', to: '2026-12-01', email: 'a%b' });

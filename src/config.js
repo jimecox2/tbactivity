@@ -20,7 +20,8 @@ export function loadConfig(env = process.env) {
     // Shared key for server-to-server calls (tbwww, helpapp): POST /ingest and every GET /read/*.
     ingestKey: env.ACTIVITY_INGEST_KEY || '',
     ipSalt: env.ACTIVITY_IP_SALT || '',
-    retentionMonths: Math.max(1, int(env.ACTIVITY_RETENTION_MONTHS, 6)),
+    // months kept, the current one included: 3 = this month and the two before (Jim, 3 Dec 2026)
+    retentionMonths: Math.max(1, int(env.ACTIVITY_RETENTION_MONTHS, 3)),
     userSyncMinutes: Math.max(0, int(env.USER_SYNC_MINUTES, 60)),   // 0 = off
     rateLimitPerMinute: Math.max(1, int(env.RATE_LIMIT_PER_MINUTE, 240)),
   };

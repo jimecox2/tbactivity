@@ -2,7 +2,8 @@
 //
 //   POST /ev        browser events from tbrun (via its nginx /ev/), Strapi login token in Authorization
 //   POST /ingest    server events from tbwww and helpapp (X-Activity-Key), with the user they established
-//   GET  /read/:report   events | pages | functions | accounts — helpapp's report pages only (X-Activity-Key)
+//   GET  /read/:report   events | pages | functions | accounts | export — helpapp's report pages only (X-Activity-Key)
+//   POST /clear     { customer_id } or { scope: 'all' } — helpapp, GLOBAL_ADMIN only (X-Activity-Key)
 //   GET  /health
 //
 // Nothing here may slow down or break an app: callers fire and forget, and this service never holds
@@ -17,7 +18,7 @@ import { normaliseEvent, identityFromServer, MAX_EVENTS_PER_BATCH } from './even
 import { createIdentityResolver } from './identity.js';
 import { maintainPartitions } from './retention.js';
 import { syncUsers } from './userSync.js';
-import { REPORTS, ReadError } from './reads.js';
+import { REPORTS, ReadError, clearEvents } from './reads.js';
 
 const MAX_BODY = 64 * 1024;
 
@@ -131,6 +132,15 @@ export function createApp({ cfg, pool, resolveUser, now = () => Date.now() }) {
       if (!report) return send(res, 404, { error: 'no such report' });
       const rows = await report(pool, Object.fromEntries(url.searchParams));
       return send(res, 200, { rows });
+    }
+
+    // --- clear logs (helpapp, GLOBAL_ADMIN only) ---------------------------------------------------
+    if (path === '/clear') {
+      if (req.method !== 'POST') return send(res, 405, { error: 'POST only' });
+      if (!keyMatches(req.headers['x-activity-key'], cfg.ingestKey)) return send(res, 401, { error: 'bad key' });
+      const result = await clearEvents(pool, await readBody(req));
+      console.log(`clear: ${result.deleted} events (${result.scope || result.customer_id})`);
+      return send(res, 200, result);
     }
 
     return send(res, 404, { error: 'not found' });

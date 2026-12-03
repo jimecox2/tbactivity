@@ -8,7 +8,8 @@ them for its Activity reports. One Postgres database (`tbactivity`) on the share
 |---|---|---|
 | `POST /ev` | tbrun browser, through its nginx `/ev/` | Strapi login token (`Authorization: Bearer`), checked with Strapi `/users/me`; no login = nothing stored |
 | `POST /ingest` | tbwww and helpapp servers | `X-Activity-Key: $ACTIVITY_INGEST_KEY`; the caller sends the user it established |
-| `GET /read/events\|pages\|functions\|accounts` | helpapp report pages (server) | `X-Activity-Key`; every call needs `customer_id=<tenant>` or `scope=all` |
+| `GET /read/events\|pages\|functions\|accounts\|export` | helpapp report pages and Excel download (server) | `X-Activity-Key`; every call needs `customer_id=<tenant>` or `scope=all` |
+| `POST /clear` | helpapp, GLOBAL_ADMIN only | `X-Activity-Key`; body `{ customer_id }` or `{ scope: 'all' }`; the account list stays |
 | `GET /health` | Docker, deploy.sh | none |
 
 - Body `{ "events": [ { "event": "page_view", "path": "/...", ... } ] }`, at most 50 events, 64 KB.
@@ -18,7 +19,8 @@ them for its Activity reports. One Postgres database (`tbactivity`) on the share
   reduced to browser/OS; IPs are stored only as salted hashes.
 - Hourly user sync reads Strapi `/users` (read-only token): `users_seen`, plus `account_created` for new users.
   tbbe is not changed.
-- `events` is partitioned by month; partitions older than `ACTIVITY_RETENTION_MONTHS` (6) are dropped daily.
+- `events` is partitioned by month; partitions older than `ACTIVITY_RETENTION_MONTHS` (3 = this month and the two before) are
+  dropped daily. No archive.
 - The apps never wait on this service: if it is down they drop events (browser queues are capped).
 
 ```bash

@@ -4,6 +4,7 @@
 // neither is refused, so a forgotten filter can never show another customer's rows.
 
 const MAX_LIMIT = 1000;
+export const MAX_EXPORT = 100000;   // rows in one Excel download
 const MAX_RANGE_DAYS = 400;
 
 export class ReadError extends Error {
@@ -20,7 +21,7 @@ function day(v, fallback) {
 }
 
 /** Parses the shared filters. Returns { where: string[], params: any[], limit, offset }. */
-export function buildFilters(q, { tsColumn = 'ts', now = new Date() } = {}) {
+export function buildFilters(q, { tsColumn = 'ts', now = new Date(), maxLimit = MAX_LIMIT } = {}) {
   const where = [];
   const params = [];
   const add = (sql, v) => { params.push(v); where.push(sql.replace('?', `$${params.length}`)); };
@@ -44,7 +45,7 @@ export function buildFilters(q, { tsColumn = 'ts', now = new Date() } = {}) {
   if (str(q.email)) add('email ILIKE ?', `%${str(q.email, 200).replace(/[%_\\]/g, '\\$&')}%`);
   if (str(q.path)) add('path ILIKE ?', `%${str(q.path, 300).replace(/[%_\\]/g, '\\$&')}%`);
 
-  const limit = Math.min(MAX_LIMIT, Math.max(1, Number.parseInt(q.limit, 10) || 200));
+  const limit = Math.min(maxLimit, Math.max(1, Number.parseInt(q.limit, 10) || 200));
   const offset = Math.max(0, Number.parseInt(q.offset, 10) || 0);
   return { where, params, limit, offset };
 }
@@ -61,17 +62,26 @@ export const REPORTS = {
     return (await pool.query(sql, f.params)).rows;
   },
 
-  /** Pages: views, distinct users, total and average visible time. */
+  /** Raw events for the Excel download: same filters, oldest first, up to MAX_EXPORT rows. */
+  async export(pool, q) {
+    const f = buildFilters({ ...q, limit: q.limit || MAX_EXPORT }, { maxLimit: MAX_EXPORT });
+    const sql = `SELECT ts, client_ts, app, product, host, event, user_id, email, customer_id, primary_role,
+                        path, title, duration_ms, props, ua
+                 FROM events ${whereSql(f.where)} ORDER BY ts LIMIT ${f.limit}`;
+    return (await pool.query(sql, f.params)).rows;
+  },
+
+  /** Pages: views, distinct users, total and average visible time, per customer (Jim, 3 Dec 2026). */
   async pages(pool, q) {
     const f = buildFilters({ ...q, event: undefined });
     f.where.push("event IN ('page_view','page_time')");
-    const sql = `SELECT app, path,
+    const sql = `SELECT customer_id, app, path,
                         count(*) FILTER (WHERE event = 'page_view')            AS views,
                         count(DISTINCT user_id)                                AS users,
                         coalesce(sum(duration_ms) FILTER (WHERE event = 'page_time'), 0)::bigint AS total_ms,
                         coalesce(avg(duration_ms) FILTER (WHERE event = 'page_time'), 0)::bigint AS avg_ms
                  FROM events ${whereSql(f.where)}
-                 GROUP BY app, path ORDER BY views DESC LIMIT ${f.limit} OFFSET ${f.offset}`;
+                 GROUP BY customer_id, app, path ORDER BY customer_id NULLS LAST, views DESC LIMIT ${f.limit} OFFSET ${f.offset}`;
     return (await pool.query(sql, f.params)).rows;
   },
 
@@ -110,3 +120,20 @@ export const REPORTS = {
     return (await pool.query(sql, params)).rows;
   },
 };
+
+/**
+ * Clears logs (GLOBAL_ADMIN only, enforced by helpapp): { customer_id } deletes that tenant's events,
+ * { scope: 'all' } deletes every event (failed sign-ins without a customer included). The account list
+ * (users_seen) stays: it mirrors Strapi and the hourly sync would only rebuild it.
+ */
+export async function clearEvents(pool, body) {
+  const customer = str(body?.customer_id, 40);
+  if (body?.scope === 'all' && !customer) {
+    const { rows } = await pool.query('SELECT count(*)::int AS n FROM events');
+    await pool.query('TRUNCATE events');
+    return { deleted: rows[0].n, scope: 'all' };
+  }
+  if (!customer) throw new ReadError('customer_id or scope=all is required', 403);
+  const r = await pool.query('DELETE FROM events WHERE customer_id = $1', [customer]);
+  return { deleted: r.rowCount, customer_id: customer };
+}
