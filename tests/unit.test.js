@@ -52,11 +52,11 @@ test('identityFromServer needs a user id or an email', () => {
 test('identity resolver caches good answers and does not cache Strapi errors', async () => {
   let calls = 0;
   let status = 200;
-  const fetchImpl = async () => { calls++; return { ok: status === 200, status, json: async () => ({ documentId: 'd1', email: 'A@B.C', customer_id: 'TB-1', primary_role: 'Project Manager' }) }; };
+  const fetchImpl = async () => { calls++; return { ok: status === 200, status, json: async () => ({ id: 7, documentId: 'd1', email: 'A@B.C', customer_id: 'TB-1', primary_role: 'Project Manager' }) }; };
   const resolve = createIdentityResolver({ strapiUrl: 'http://s', fetchImpl });
   assert.equal(await resolve(undefined), null);
   const a = await resolve('Bearer abcdefghijk');
-  assert.deepEqual(a, { userId: 'd1', email: 'a@b.c', customerId: 'TB-1', primaryRole: 'Project Manager' });
+  assert.deepEqual(a, { userId: '7', email: 'a@b.c', customerId: 'TB-1', primaryRole: 'Project Manager' });
   await resolve('Bearer abcdefghijk');
   assert.equal(calls, 1);
   status = 503;

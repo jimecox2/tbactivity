@@ -6,9 +6,9 @@ const BAD_TTL_MS = 60 * 1000;
 const MAX_ENTRIES = 5000;
 
 export function userFromStrapi(u) {
-  if (!u || typeof u !== 'object' || !(u.documentId || u.id)) return null;
+  if (!u || typeof u !== 'object' || (u.id == null && !u.documentId)) return null;
   return {
-    userId: String(u.documentId || u.id),
+    userId: String(u.id ?? u.documentId),   // numeric Strapi id: what tbwww and helpapp sessions carry
     email: u.email ? String(u.email).toLowerCase() : null,
     customerId: u.customer_id ? String(u.customer_id) : null,
     primaryRole: u.primary_role ? String(u.primary_role) : null,

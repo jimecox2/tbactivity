@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS events (
   host         text,
   app_version  text,
   event        text        NOT NULL,                  -- see EVENT_NAMES in src/events.js
-  user_id      text,                                  -- Strapi user documentId (or id)
+  user_id      text,                                  -- Strapi user id (numeric, as text)
   email        text,
   customer_id  text,                                  -- tenant; every report filters on it
   primary_role text,

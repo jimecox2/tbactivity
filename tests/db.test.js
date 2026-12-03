@@ -70,8 +70,8 @@ test('database: migrate, ingest, read, sync, retention', { skip: !url && 'TEST_D
   // user sync: first sight -> account_created (inside retention only), cursor saved, second run idempotent
   const recent = new Date(now.getTime() - 86400000).toISOString();
   const strapiUsers = [
-    { documentId: 'ua', email: 'a@x.y', username: 'a', customer_id: 'TB-A', primary_role: 'Administrator', createdAt: recent, updatedAt: recent, provider: 'local' },
-    { documentId: 'old', email: 'o@x.y', username: 'o', customer_id: 'TB-A', createdAt: '2020-01-01T00:00:00Z', updatedAt: '2020-01-02T00:00:00Z' },
+    { id: 'ua', documentId: 'x1', email: 'a@x.y', username: 'a', customer_id: 'TB-A', primary_role: 'Administrator', createdAt: recent, updatedAt: recent, provider: 'local' },
+    { id: 'old', documentId: 'x2', email: 'o@x.y', username: 'o', customer_id: 'TB-A', createdAt: '2020-01-01T00:00:00Z', updatedAt: '2020-01-02T00:00:00Z' },
   ];
   const fetchImpl = async (u2) => {
     const after = new URL(u2).searchParams.get('filters[updatedAt][$gt]');
