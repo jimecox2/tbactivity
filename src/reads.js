@@ -64,7 +64,7 @@ export const REPORTS = {
 
   /** Raw events for the Excel download: same filters, oldest first, up to MAX_EXPORT rows. */
   async export(pool, q) {
-    const f = buildFilters({ ...q, limit: q.limit || MAX_EXPORT }, { maxLimit: MAX_EXPORT });
+    const f = buildFilters({ ...q, limit: q.limit || MAX_EXPORT }, { maxLimit: MAX_EXPORT + 1 });   // +1: the caller can tell the range had more
     const sql = `SELECT ts, client_ts, app, product, host, event, user_id, email, customer_id, primary_role,
                         path, title, duration_ms, props, ua
                  FROM events ${whereSql(f.where)} ORDER BY ts LIMIT ${f.limit}`;
