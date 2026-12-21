@@ -22,6 +22,8 @@ export function loadConfig(env = process.env) {
     ipSalt: env.ACTIVITY_IP_SALT || '',
     // months kept, the current one included: 3 = this month and the two before (Jim, 3 Dec 2026)
     retentionMonths: Math.max(1, int(env.ACTIVITY_RETENTION_MONTHS, 3)),
+    // how often the list of organisations with the Activity Logging add-on is read again (Strapi Order: find)
+    addonRefreshMinutes: Math.max(1, int(env.ADDON_REFRESH_MINUTES, 5)),
     userSyncMinutes: Math.max(0, int(env.USER_SYNC_MINUTES, 60)),   // 0 = off
     rateLimitPerMinute: Math.max(1, int(env.RATE_LIMIT_PER_MINUTE, 240)),
   };

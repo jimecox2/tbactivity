@@ -98,3 +98,34 @@ test('rate limiter', () => {
   t = 60001;
   assert.ok(allow('a'));
 });
+
+test('activity gate: off without a token, by Customer ID or owner email, keeps the last list on failure', async () => {
+  const { createActivityGate } = await import('../src/addonGate.js');
+  const quiet = { error: () => {} };
+  assert.equal(await createActivityGate({ strapiUrl: 'http://s', token: '' }).allows(null), true);
+
+  let t = 0;
+  let fail = false;
+  let calls = 0;
+  const fetchImpl = async (u) => {
+    calls++;
+    if (fail) return { ok: false, status: 500 };
+    const q = new URL(u).searchParams;
+    assert.equal(q.get('filters[active_status][$eq]'), 'true');
+    assert.equal(q.get('filters[$or][0][addon_activity][$eq]'), 'true');
+    return { ok: true, json: async () => ({ data: [
+      { id: 1, customer_id: 'TB-YES', owner: 'admin@yes.co' },
+      { id: 2, attributes: { customer_id: null, owner: 'Solo@Me.co' } },
+    ], meta: { pagination: { pageCount: 1 } } }) };
+  };
+  const gate = createActivityGate({ strapiUrl: 'http://s', token: 'r', fetchImpl, refreshMs: 1000, now: () => t, log: quiet });
+  assert.equal(await gate.allows({ customerId: 'TB-YES', email: 'm@yes.co' }), true);
+  assert.equal(await gate.allows({ customerId: 'TB-NO', email: 'solo@me.co' }), true);
+  assert.equal(await gate.allows({ customerId: 'TB-NO', email: 'x@no.co' }), false);
+  assert.equal(calls, 1);
+  t = 5000; fail = true;
+  assert.equal(await gate.allows({ customerId: 'TB-YES' }), true);      // refresh failed: last list kept
+
+  const cold = createActivityGate({ strapiUrl: 'http://s', token: 'r', fetchImpl: async () => ({ ok: false, status: 403 }), log: quiet });
+  assert.equal(await cold.allows({ customerId: 'TB-YES' }), false);     // never loaded: nothing stored
+});

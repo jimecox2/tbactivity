@@ -4,7 +4,12 @@
 //   POST /ingest    server events from tbwww and helpapp (X-Activity-Key), with the user they established
 //   GET  /read/:report   events | pages | functions | accounts | export — helpapp's report pages only (X-Activity-Key)
 //   POST /clear     { customer_id } or { scope: 'all' } — helpapp, GLOBAL_ADMIN only (X-Activity-Key)
+//   POST /usage/add      { customer_id, kind, email, count, tokens } — helpapp counts AI credits, texts, messages
+//   GET  /usage/read     ?customer_id= | ?scope=all, &month=YYYY-MM — helpapp Usage page (X-Activity-Key)
+//   POST /usage/extra    { customer_id, kind, month, extra, note, set_by } — helpapp, GLOBAL_ADMIN only
 //   GET  /health
+//
+// Events are stored only for organisations with the Activity Logging add-on (src/addonGate.js).
 //
 // Nothing here may slow down or break an app: callers fire and forget, and this service never holds
 // events on disk outside Postgres.
@@ -19,6 +24,8 @@ import { createIdentityResolver } from './identity.js';
 import { maintainPartitions } from './retention.js';
 import { syncUsers } from './userSync.js';
 import { REPORTS, ReadError, clearEvents } from './reads.js';
+import { addUsage, readUsage, setUsageExtra } from './usage.js';
+import { createActivityGate } from './addonGate.js';
 
 const MAX_BODY = 64 * 1024;
 
@@ -75,7 +82,9 @@ function readBody(req) {
 
 const batchOf = (body) => (Array.isArray(body) ? body : Array.isArray(body?.events) ? body.events : body?.event ? [body] : []);
 
-export function createApp({ cfg, pool, resolveUser, now = () => Date.now() }) {
+const ALLOW_ALL = { allows: async () => true };
+
+export function createApp({ cfg, pool, resolveUser, gate = ALLOW_ALL, now = () => Date.now() }) {
   const allow = createRateLimiter(cfg.rateLimitPerMinute, now);
   const state = { dbOk: true };
 
@@ -98,6 +107,7 @@ export function createApp({ cfg, pool, resolveUser, now = () => Date.now() }) {
       // Signed-in users only (Jim, 3 Dec 2026): no valid Strapi login, nothing is stored.
       const who = await resolveUser(req.headers.authorization);
       if (!who) return send(res, 202, { stored: 0, reason: 'not signed in' });
+      if (!(await gate.allows(who))) return send(res, 202, { stored: 0, reason: 'no Activity Logging add-on' });
       const ctx = { app: 'run', ip, ua: req.headers['user-agent'], salt: cfg.ipSalt, now: now(), server: false };
       const rows = batch.map((e) => normaliseEvent(e, who, ctx)).filter(Boolean);
       const stored = await insertEvents(pool, rows);
@@ -114,7 +124,7 @@ export function createApp({ cfg, pool, resolveUser, now = () => Date.now() }) {
       for (const e of batch) {
         // login_failed has no user yet: keep only the email that was tried
         const who = identityFromServer(e.user) ?? (e.event === 'login_failed' ? identityFromServer({ email: e.user?.email ?? e.email }) : null);
-        if (!who) continue;
+        if (!who || !(await gate.allows(who))) continue;
         const ctx = { ip: e.ip ? String(e.ip) : '', ua: e.ua, salt: cfg.ipSalt, now: now(), server: true };
         const row = normaliseEvent(e, who, ctx);
         if (row) rows.push(row);
@@ -141,6 +151,15 @@ export function createApp({ cfg, pool, resolveUser, now = () => Date.now() }) {
       const result = await clearEvents(pool, await readBody(req));
       console.log(`clear: ${result.deleted} events (${result.scope || result.customer_id})`);
       return send(res, 200, result);
+    }
+
+    // --- usage counters (helpapp allowances) --------------------------------------------------------
+    if (path.startsWith('/usage/')) {
+      if (!keyMatches(req.headers['x-activity-key'], cfg.ingestKey)) return send(res, 401, { error: 'bad key' });
+      if (path === '/usage/add' && req.method === 'POST') return send(res, 200, await addUsage(pool, await readBody(req), new Date(now())));
+      if (path === '/usage/read' && req.method === 'GET') return send(res, 200, await readUsage(pool, Object.fromEntries(url.searchParams), new Date(now())));
+      if (path === '/usage/extra' && req.method === 'POST') return send(res, 200, await setUsageExtra(pool, await readBody(req), new Date(now())));
+      return send(res, 404, { error: 'not found' });
     }
 
     return send(res, 404, { error: 'not found' });
@@ -173,7 +192,10 @@ async function main() {
   }
 
   const resolveUser = createIdentityResolver({ strapiUrl: cfg.strapiUrl });
-  const server = http.createServer(createApp({ cfg, pool, resolveUser }));
+  const gate = createActivityGate({ strapiUrl: cfg.strapiUrl, token: cfg.strapiReadToken, refreshMs: cfg.addonRefreshMinutes * 60000 });
+  if (!gate.enabled) console.warn('STRAPI_READ_TOKEN is not set: the Activity Logging add-on is not checked, every signed-in user is logged');
+  else gate.refresh();
+  const server = http.createServer(createApp({ cfg, pool, resolveUser, gate }));
   server.requestTimeout = 15000;
   server.listen(cfg.port, cfg.host, () => console.log(`tbactivity listening on ${cfg.host}:${cfg.port}, retention ${cfg.retentionMonths} months`));
 
@@ -181,7 +203,7 @@ async function main() {
   setInterval(daily, 24 * 3600 * 1000).unref();
 
   if (cfg.userSyncMinutes > 0) {
-    const sync = () => syncUsers(pool, cfg)
+    const sync = () => syncUsers(pool, cfg, { gate })
       .then((r) => r.skipped ? console.warn(`user sync skipped: ${r.skipped}`) : (r.seen && console.log(`user sync: ${r.seen} users, ${r.created} new`)))
       .catch((e) => console.error('user sync:', e.message));
     setTimeout(sync, 10000).unref();

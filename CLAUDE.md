@@ -10,6 +10,7 @@ them for its Activity reports. One Postgres database (`tbactivity`) on the share
 | `POST /ingest` | tbwww and helpapp servers | `X-Activity-Key: $ACTIVITY_INGEST_KEY`; the caller sends the user it established |
 | `GET /read/events\|pages\|functions\|accounts\|export` | helpapp report pages and Excel download (server) | `X-Activity-Key`; every call needs `customer_id=<tenant>` or `scope=all` |
 | `POST /clear` | helpapp, GLOBAL_ADMIN only | `X-Activity-Key`; body `{ customer_id }` or `{ scope: 'all' }`; the account list stays |
+| `POST /usage/add`, `GET /usage/read`, `POST /usage/extra` | helpapp (allowances, Usage page) | `X-Activity-Key`; reads need `customer_id` or `scope=all`; `extra` is GLOBAL_ADMIN only (helpapp checks) |
 | `GET /health` | Docker, deploy.sh | none |
 
 - Body `{ "events": [ { "event": "page_view", "path": "/...", ... } ] }`, at most 50 events, 64 KB.
@@ -32,6 +33,16 @@ npm run dev                                # reads .env.local (copy .env.example
 ```
 
 Server files (`docker-compose.yml`, `deploy.sh`) are in the tbown package, `templates/tbactivity/`.
+
+## Add-ons and allowances (Jim, 21 Dec 2026)
+
+- **Activity Logging is an add-on**: events (from `/ev`, `/ingest` and the sync's `account_created`) are stored only for
+  organisations with a live order that has `addon_activity` (or a self-managed contract). `src/addonGate.js` reads
+  Strapi `/orders` with `STRAPI_READ_TOKEN` (needs **Order: find**) every `ADDON_REFRESH_MINUTES` (5). No token = gate
+  off (everything logged, warning at start); a failed first read = nothing stored. `users_seen` is still synced.
+- **Usage counters** (`migrations/002_usage.sql`, `src/usage.js`): `usage` = one row per organisation, month, kind
+  (`ai` | `texts` | `messages`) and person; `usage_extra` = extra allowance staff gave one organisation for a month.
+  helpapp owns the rules (allowances, weights, limits); this service only counts. Usage rows are kept for good.
 
 ## Rules
 

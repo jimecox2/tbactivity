@@ -26,7 +26,7 @@ async function fetchPage({ strapiUrl, token, fetchImpl }, after, start) {
   return Array.isArray(body) ? body : (body?.data ?? []);
 }
 
-export async function syncUsers(pool, cfg, { fetchImpl = fetch, now = new Date() } = {}) {
+export async function syncUsers(pool, cfg, { fetchImpl = fetch, now = new Date(), gate = null } = {}) {
   if (!cfg.strapiReadToken) return { skipped: 'no STRAPI_READ_TOKEN' };
   const ctx = { strapiUrl: cfg.strapiUrl, token: cfg.strapiReadToken, fetchImpl };
   const after = (await getState(pool, CURSOR)) || '1970-01-01T00:00:00.000Z';
@@ -51,7 +51,8 @@ export async function syncUsers(pool, cfg, { fetchImpl = fetch, now = new Date()
            customer_id = EXCLUDED.customer_id, primary_role = EXCLUDED.primary_role, last_synced = now()
          RETURNING (xmax = 0) AS inserted`,
         [who.userId, who.email, raw.username ?? null, who.customerId, who.primaryRole, createdAt]);
-      if (r.rows[0]?.inserted && createdAt && createdAt.getTime() >= keptFrom) {
+      // account_created is an event too: only for organisations with the Activity Logging add-on
+      if (r.rows[0]?.inserted && createdAt && createdAt.getTime() >= keptFrom && (!gate || await gate.allows(who))) {
         created += await insertEvents(pool, [{
           ts: createdAt.toISOString(), app: 'sync', event: 'account_created',
           user_id: who.userId, email: who.email, customer_id: who.customerId, primary_role: who.primaryRole,

@@ -104,5 +104,44 @@ test('database: migrate, ingest, read, sync, retention', { skip: !url && 'TEST_D
   assert.equal((await (await read('events?scope=all')).json()).rows.length, 0);
   assert.equal((await (await read('accounts?customer_id=TB-A')).json()).rows.length, 2);   // account list stays
 
+  // usage counters: key needed, org total across people, extra allowance, tenancy on reads
+  const usage = (path, body) => post(path, body, { 'X-Activity-Key': cfg.ingestKey });
+  assert.equal((await post('/usage/add', { customer_id: 'TB-A', kind: 'ai' })).status, 401);
+  assert.equal((await usage('/usage/add', { customer_id: 'TB-A', kind: 'pizza' })).status, 400);
+  await usage('/usage/add', { customer_id: 'TB-A', kind: 'ai', email: 'A@x.y', count: 3, tokens: 900 });
+  r = await usage('/usage/add', { customer_id: 'TB-A', kind: 'ai', email: 'b@x.y', count: 1 });
+  let u1 = await r.json();
+  assert.equal(u1.used, 4);
+  assert.equal(u1.extra, 0);
+  await usage('/usage/extra', { customer_id: 'TB-A', kind: 'ai', extra: 50, note: 'asked by phone', set_by: 'staff@tb' });
+  u1 = await (await usage('/usage/add', { customer_id: 'TB-A', kind: 'ai', email: 'a@x.y' })).json();
+  assert.deepEqual([u1.used, u1.extra], [5, 50]);
+  await usage('/usage/add', { customer_id: 'TB-B', kind: 'texts', count: 2 });
+  const ureadA = await (await fetch(`${base}/usage/read?customer_id=TB-A`, { headers: { 'X-Activity-Key': cfg.ingestKey } })).json();
+  assert.equal(ureadA.totals.ai.used, 5);
+  assert.equal(ureadA.totals.ai.extra, 50);
+  assert.equal(ureadA.totals.ai.tokens, 900);
+  assert.equal(ureadA.people[0].email, 'a@x.y');
+  assert.equal(ureadA.people[0].count, 4);
+  assert.equal((await fetch(`${base}/usage/read`, { headers: { 'X-Activity-Key': cfg.ingestKey } })).status, 403);
+  const uall = await (await fetch(`${base}/usage/read?scope=all`, { headers: { 'X-Activity-Key': cfg.ingestKey } })).json();
+  assert.equal(uall.rows.length, 2);
+  await usage('/usage/extra', { customer_id: 'TB-A', kind: 'ai', extra: 0 });
+  assert.equal((await (await fetch(`${base}/usage/read?customer_id=TB-A`, { headers: { 'X-Activity-Key': cfg.ingestKey } })).json()).totals.ai.extra, 0);
+
+  // Activity Logging add-on: an organisation without it is not stored, from the browser or a server
+  const gated = http.createServer(createApp({ cfg, pool, resolveUser: async (h) => users[h] ?? null,
+    gate: { allows: async (w) => w?.customerId === 'TB-B' } }));
+  await new Promise((res) => gated.listen(0, '127.0.0.1', res));
+  t.after(() => gated.close());
+  const gbase = `http://127.0.0.1:${gated.address().port}`;
+  r = await fetch(`${gbase}/ev`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer tokentoken-a' }, body: JSON.stringify({ events: [{ event: 'page_view' }] }) });
+  assert.deepEqual(await r.json(), { stored: 0, reason: 'no Activity Logging add-on' });
+  r = await fetch(`${gbase}/ingest`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Activity-Key': cfg.ingestKey }, body: JSON.stringify({ events: [
+    { event: 'login', app: 'www', user: { user_id: 'ua', email: 'a@x.y', customer_id: 'TB-A' } },
+    { event: 'login', app: 'www', user: { user_id: 'ub', email: 'b@x.y', customer_id: 'TB-B' } },
+  ] }) });
+  assert.deepEqual(await r.json(), { stored: 1, dropped: 1 });
+
   assert.equal((await fetch(`${base}/health`)).status, 200);
 });
