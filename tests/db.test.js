@@ -8,6 +8,7 @@ import http from 'node:http';
 import pg from 'pg';
 import { migrate, insertEvents } from '../src/db.js';
 import { maintainPartitions } from '../src/retention.js';
+import { pruneAiCalls } from '../src/aiCalls.js';
 import { syncUsers } from '../src/userSync.js';
 import { createApp } from '../src/server.js';
 
@@ -128,6 +129,25 @@ test('database: migrate, ingest, read, sync, retention', { skip: !url && 'TEST_D
   assert.equal(uall.rows.length, 2);
   await usage('/usage/extra', { customer_id: 'TB-A', kind: 'ai', extra: 0 });
   assert.equal((await (await fetch(`${base}/usage/read?customer_id=TB-A`, { headers: { 'X-Activity-Key': cfg.ingestKey } })).json()).totals.ai.extra, 0);
+
+  // tokens per AI call: a row per call without the email, the person's monthly total, credits untouched
+  const aiCall = (b) => usage('/usage/ai-call', { customer_id: 'TB-A', email: 'A@x.y', route: 'help', model: 'gemini-2.5-flash', ...b });
+  assert.equal((await post('/usage/ai-call', { customer_id: 'TB-A' })).status, 401);
+  assert.equal((await aiCall({ route: '' })).status, 400);
+  await aiCall({ input_tokens: 1000, output_tokens: 50 });
+  await aiCall({ input_tokens: 3000, output_tokens: 150 });
+  await aiCall({ customer_id: 'TB-B', route: 'do', input_tokens: 10, output_tokens: 'x' });
+  const calls = (q) => fetch(`${base}/usage/ai-calls?${q}`, { headers: { 'X-Activity-Key': cfg.ingestKey } });
+  assert.equal((await calls('')).status, 403);
+  assert.equal((await calls('scope=all&month=2026-13')).status, 400);
+  assert.deepEqual((await (await calls('customer_id=TB-A')).json()).rows,
+    [{ customer_id: 'TB-A', route: 'help', model: 'gemini-2.5-flash', calls: 2, input: 4000, output: 200, largest: 3150 }]);
+  assert.equal((await (await calls('scope=all')).json()).rows.length, 2);
+  const afterCalls = await (await fetch(`${base}/usage/read?customer_id=TB-A`, { headers: { 'X-Activity-Key': cfg.ingestKey } })).json();
+  assert.deepEqual([afterCalls.totals.ai.used, afterCalls.totals.ai.tokens], [5, 900 + 4200]);
+  assert.deepEqual((await pool.query('SELECT * FROM ai_calls LIMIT 0')).fields.map((f) => f.name).includes('email'), false);
+  await pool.query("INSERT INTO ai_calls (at, customer_id, route, model) VALUES ('2020-01-01', 'TB-A', 'help', 'm')");
+  assert.equal(await pruneAiCalls(pool, 3), 1);
 
   // Activity Logging add-on: an organisation without it is not stored, from the browser or a server
   const gated = http.createServer(createApp({ cfg, pool, resolveUser: async (h) => users[h] ?? null,

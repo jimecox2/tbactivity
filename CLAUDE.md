@@ -11,6 +11,7 @@ them for its Activity reports. One Postgres database (`tbactivity`) on the share
 | `GET /read/events\|pages\|functions\|accounts\|export` | helpapp report pages and Excel download (server) | `X-Activity-Key`; every call needs `customer_id=<tenant>` or `scope=all` |
 | `POST /clear` | helpapp, GLOBAL_ADMIN only | `X-Activity-Key`; body `{ customer_id }` or `{ scope: 'all' }`; the account list stays |
 | `POST /usage/add`, `GET /usage/read`, `POST /usage/extra` | helpapp (allowances, Usage page) | `X-Activity-Key`; reads need `customer_id` or `scope=all`; `extra` is GLOBAL_ADMIN only (helpapp checks) |
+| `POST /usage/ai-call`, `GET /usage/ai-calls` | helpapp (tokens of each AI call; staff part of the Usage page) | `X-Activity-Key`; reads need `customer_id` or `scope=all` |
 | `GET /health` | Docker, deploy.sh | none |
 
 - Body `{ "events": [ { "event": "page_view", "path": "/...", ... } ] }`, at most 50 events, 64 KB.
@@ -43,6 +44,10 @@ Server files (`docker-compose.yml`, `deploy.sh`) are in the tbown package, `temp
 - **Usage counters** (`migrations/002_usage.sql`, `src/usage.js`): `usage` = one row per organisation, month, kind
   (`ai` | `texts` | `messages`) and person; `usage_extra` = extra allowance staff gave one organisation for a month.
   helpapp owns the rules (allowances, weights, limits); this service only counts. Usage rows are kept for good.
+
+- **Tokens per AI call** (Jim, 22 Dec 2026; `migrations/003_ai_calls.sql`, `src/aiCalls.js`): `ai_calls` = one row per call
+  (organisation, route, model, input and output tokens), removed after `ACTIVITY_RETENTION_MONTHS`. Never add an email or
+  user id to it: who did what is Activity Logging, an add-on. The person's monthly tokens are in `usage.tokens` (kept).
 
 ## Rules
 

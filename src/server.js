@@ -6,6 +6,8 @@
 //   POST /clear     { customer_id } or { scope: 'all' } — helpapp, GLOBAL_ADMIN only (X-Activity-Key)
 //   POST /usage/add      { customer_id, kind, email, count, tokens } — helpapp counts AI credits, texts, messages
 //   GET  /usage/read     ?customer_id= | ?scope=all, &month=YYYY-MM — helpapp Usage page (X-Activity-Key)
+//   POST /usage/ai-call  { customer_id, email, route, model, input_tokens, output_tokens } — helpapp, after each AI call
+//   GET  /usage/ai-calls ?customer_id= | ?scope=all, &month=YYYY-MM — tokens by organisation, route and model
 //   POST /usage/extra    { customer_id, kind, month, extra, note, set_by } — helpapp, GLOBAL_ADMIN only
 //   GET  /health
 //
@@ -25,6 +27,7 @@ import { maintainPartitions } from './retention.js';
 import { syncUsers } from './userSync.js';
 import { REPORTS, ReadError, clearEvents } from './reads.js';
 import { addUsage, readUsage, setUsageExtra } from './usage.js';
+import { addAiCall, readAiCalls, pruneAiCalls } from './aiCalls.js';
 import { createActivityGate } from './addonGate.js';
 
 const MAX_BODY = 64 * 1024;
@@ -159,6 +162,8 @@ export function createApp({ cfg, pool, resolveUser, gate = ALLOW_ALL, now = () =
       if (path === '/usage/add' && req.method === 'POST') return send(res, 200, await addUsage(pool, await readBody(req), new Date(now())));
       if (path === '/usage/read' && req.method === 'GET') return send(res, 200, await readUsage(pool, Object.fromEntries(url.searchParams), new Date(now())));
       if (path === '/usage/extra' && req.method === 'POST') return send(res, 200, await setUsageExtra(pool, await readBody(req), new Date(now())));
+      if (path === '/usage/ai-call' && req.method === 'POST') return send(res, 200, await addAiCall(pool, await readBody(req), new Date(now())));
+      if (path === '/usage/ai-calls' && req.method === 'GET') return send(res, 200, await readAiCalls(pool, Object.fromEntries(url.searchParams), new Date(now())));
       return send(res, 404, { error: 'not found' });
     }
 
@@ -185,7 +190,7 @@ async function main() {
 
   // The database may start after us: retry instead of exiting.
   for (let i = 1; ; i++) {
-    try { await migrate(pool); await maintainPartitions(pool, cfg.retentionMonths); break; } catch (e) {
+    try { await migrate(pool); await maintainPartitions(pool, cfg.retentionMonths); await pruneAiCalls(pool, cfg.retentionMonths); break; } catch (e) {
       console.error(`database not ready (${e.message}), retry ${i} in 5 s`);
       await new Promise((r) => setTimeout(r, 5000));
     }
@@ -199,7 +204,9 @@ async function main() {
   server.requestTimeout = 15000;
   server.listen(cfg.port, cfg.host, () => console.log(`tbactivity listening on ${cfg.host}:${cfg.port}, retention ${cfg.retentionMonths} months`));
 
-  const daily = () => maintainPartitions(pool, cfg.retentionMonths).catch((e) => console.error('retention:', e.message));
+  const daily = () => maintainPartitions(pool, cfg.retentionMonths)
+    .then(() => pruneAiCalls(pool, cfg.retentionMonths))
+    .catch((e) => console.error('retention:', e.message));
   setInterval(daily, 24 * 3600 * 1000).unref();
 
   if (cfg.userSyncMinutes > 0) {
