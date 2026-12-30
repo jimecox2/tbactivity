@@ -12,6 +12,7 @@ them for its Activity reports. One Postgres database (`tbactivity`) on the share
 | `POST /clear` | helpapp, GLOBAL_ADMIN only | `X-Activity-Key`; body `{ customer_id }` or `{ scope: 'all' }`; the account list stays |
 | `POST /usage/add`, `GET /usage/read`, `POST /usage/extra` | helpapp (allowances, Usage page) | `X-Activity-Key`; reads need `customer_id` or `scope=all`; `extra` is GLOBAL_ADMIN only (helpapp checks) |
 | `POST /usage/ai-call`, `GET /usage/ai-calls` | helpapp (tokens of each AI call; staff part of the Usage page) | `X-Activity-Key`; reads need `customer_id` or `scope=all` |
+| `GET /status` | helpapp Activity page (staff) | `X-Activity-Key`; whether the add-on list is loaded, and why not |
 | `GET /health` | Docker, deploy.sh | none |
 
 - Body `{ "events": [ { "event": "page_view", "path": "/...", ... } ] }`, at most 50 events, 64 KB.
@@ -40,7 +41,8 @@ Server files (`docker-compose.yml`, `deploy.sh`) are in the tbown package, `temp
 - **Activity Logging is an add-on**: events (from `/ev`, `/ingest` and the sync's `account_created`) are stored only for
   organisations with a live order that has `addon_activity` (or a self-managed contract). `src/addonGate.js` reads
   Strapi `/orders` with `STRAPI_READ_TOKEN` (needs **Order: find**) every `ADDON_REFRESH_MINUTES` (5). No token = gate
-  off (everything logged, warning at start); a failed first read = nothing stored. `users_seen` is still synced.
+  off (everything logged, warning at start); a failed first read = nothing stored,
+  `/ev` and `/ingest` answer 503 and `/status` says why (Jim, 30 Dec 2026: a token without Order: find stopped all logging unseen). `users_seen` is still synced.
 - **Usage counters** (`migrations/002_usage.sql`, `src/usage.js`): `usage` = one row per organisation, month, kind
   (`ai` | `texts` | `messages`) and person; `usage_extra` = extra allowance staff gave one organisation for a month.
   helpapp owns the rules (allowances, weights, limits); this service only counts. Usage rows are kept for good.

@@ -8,7 +8,8 @@
 //
 // The list is read from Strapi with the read-only token (Order: find) and refreshed every few minutes.
 // No STRAPI_READ_TOKEN: the gate is off and everything is logged (a warning at start). A failed refresh keeps
-// the last list; before the first good read nothing is stored.
+// the last list; before the first good read nothing is stored, callers get 503 (tbrun then keeps its events and
+// sends them later) and GET /status says why, so the Cloud Activity page can show it.
 // Expiry is not checked here: helpapp sets an order inactive at sign-in once its grace has passed.
 
 const PAGE = 100;
@@ -18,7 +19,7 @@ function rowOf(r) {
 }
 
 export function createActivityGate({ strapiUrl, token, fetchImpl = fetch, refreshMs = 5 * 60 * 1000, now = () => Date.now(), log = console }) {
-  const state = { customers: new Set(), emails: new Set(), loadedAt: 0, ok: false, inflight: null };
+  const state = { customers: new Set(), emails: new Set(), loadedAt: 0, ok: false, error: null, inflight: null };
 
   async function load() {
     const customers = new Set();
@@ -48,13 +49,14 @@ export function createActivityGate({ strapiUrl, token, fetchImpl = fetch, refres
     state.emails = emails;
     state.loadedAt = now();
     state.ok = true;
+    state.error = null;
   }
 
   async function refresh() {
     if (!token) return;
     if (state.inflight) return state.inflight;
     state.inflight = load()
-      .catch((e) => log.error(`activity add-on list: ${e.message}${state.ok ? ' (keeping the last list)' : ' (nothing is logged until it loads)'}`))
+      .catch((e) => { state.error = e.message; log.error(`activity add-on list: ${e.message}${state.ok ? ' (keeping the last list)' : ' (nothing is logged until it loads)'}`); })
       .finally(() => { state.inflight = null; });
     return state.inflight;
   }
@@ -68,5 +70,15 @@ export function createActivityGate({ strapiUrl, token, fetchImpl = fetch, refres
     return Boolean(who.email && state.emails.has(String(who.email).toLowerCase()));
   }
 
-  return { allows, refresh, get enabled() { return Boolean(token); }, _state: state };
+  /** off = no token, everyone is logged; failed = no list yet, nobody is; stale = the last good list is in use. */
+  function status() {
+    if (!token) return { check: 'off' };
+    if (!state.ok) return { check: state.error ? 'failed' : 'loading', error: state.error };
+    return {
+      check: state.error ? 'stale' : 'ok', error: state.error,
+      organisations: state.customers.size, loaded_at: new Date(state.loadedAt).toISOString(),
+    };
+  }
+
+  return { allows, refresh, status, get enabled() { return Boolean(token); }, get ready() { return !token || state.ok; }, _state: state };
 }

@@ -10,6 +10,7 @@ them for its Activity reports. One Postgres database (`tbactivity`) on the share
 | `POST /ingest` | tbwww and helpapp servers | `X-Activity-Key: $ACTIVITY_INGEST_KEY`; the caller sends the user it established |
 | `GET /read/events\|pages\|functions\|accounts\|export` | helpapp report pages and Excel download (server) | `X-Activity-Key`; every call needs `customer_id=<tenant>` or `scope=all` |
 | `POST /clear` | helpapp, GLOBAL_ADMIN only | `X-Activity-Key`; body `{ customer_id }` or `{ scope: 'all' }`; the account list stays |
+| `GET /status` | helpapp Activity page (staff) | `X-Activity-Key`; whether the add-on list is loaded, and why not |
 | `GET /health` | Docker, deploy.sh | none |
 
 - Body `{ "events": [ { "event": "page_view", "path": "/...", ... } ] }`, at most 50 events, 64 KB.

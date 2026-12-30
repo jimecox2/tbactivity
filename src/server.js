@@ -9,6 +9,7 @@
 //   POST /usage/ai-call  { customer_id, email, route, model, input_tokens, output_tokens } — helpapp, after each AI call
 //   GET  /usage/ai-calls ?customer_id= | ?scope=all, &month=YYYY-MM — tokens by organisation, route and model
 //   POST /usage/extra    { customer_id, kind, month, extra, note, set_by } — helpapp, GLOBAL_ADMIN only
+//   GET  /status    is the add-on list loaded, and if not, why (X-Activity-Key; the Cloud Activity page shows it)
 //   GET  /health
 //
 // Events are stored only for organisations with the Activity Logging add-on (src/addonGate.js).
@@ -85,7 +86,8 @@ function readBody(req) {
 
 const batchOf = (body) => (Array.isArray(body) ? body : Array.isArray(body?.events) ? body.events : body?.event ? [body] : []);
 
-const ALLOW_ALL = { allows: async () => true };
+const ALLOW_ALL = { allows: async () => true, ready: true, status: () => ({ check: 'off' }) };
+const NOT_READY = { stored: 0, error: 'the Activity Logging add-on list has not loaded' };
 
 export function createApp({ cfg, pool, resolveUser, gate = ALLOW_ALL, now = () => Date.now() }) {
   const allow = createRateLimiter(cfg.rateLimitPerMinute, now);
@@ -110,7 +112,10 @@ export function createApp({ cfg, pool, resolveUser, gate = ALLOW_ALL, now = () =
       // Signed-in users only (Jim, 3 Dec 2026): no valid Strapi login, nothing is stored.
       const who = await resolveUser(req.headers.authorization);
       if (!who) return send(res, 202, { stored: 0, reason: 'not signed in' });
-      if (!(await gate.allows(who))) return send(res, 202, { stored: 0, reason: 'no Activity Logging add-on' });
+      if (!(await gate.allows(who))) {
+        if (gate.ready === false) return send(res, 503, NOT_READY);   // not "no add-on": tbrun keeps the events and sends them later
+        return send(res, 202, { stored: 0, reason: 'no Activity Logging add-on' });
+      }
       const ctx = { app: 'run', ip, ua: req.headers['user-agent'], salt: cfg.ipSalt, now: now(), server: false };
       const rows = batch.map((e) => normaliseEvent(e, who, ctx)).filter(Boolean);
       const stored = await insertEvents(pool, rows);
@@ -132,8 +137,16 @@ export function createApp({ cfg, pool, resolveUser, gate = ALLOW_ALL, now = () =
         const row = normaliseEvent(e, who, ctx);
         if (row) rows.push(row);
       }
+      if (batch.length && !rows.length && gate.ready === false) return send(res, 503, NOT_READY);
       const stored = await insertEvents(pool, rows);
       return send(res, 202, { stored, dropped: batch.length - stored });
+    }
+
+    if (path === '/status') {
+      if (req.method !== 'GET') return send(res, 405, { error: 'GET only' });
+      if (!keyMatches(req.headers['x-activity-key'], cfg.ingestKey)) return send(res, 401, { error: 'bad key' });
+      if (gate.refresh && !gate.ready) await gate.refresh();
+      return send(res, 200, { addon_list: gate.status() });
     }
 
     // --- reads (helpapp report pages) ------------------------------------------------------------
